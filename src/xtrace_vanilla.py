@@ -2,10 +2,10 @@ import __main__
 
 import torch
 
-def generate_trace_matrix(N, k):
-    omega = torch.rand(N, k)
+def generate_trace_matrix(N, k, device=None):
+    omega = torch.rand(N, k, device=device)
     omega_norm = omega / torch.norm(omega, dim=0, keepdim=True)
-    return omega_norm * torch.sqrt(N)
+    return omega_norm * (N ** 0.5)
 
 def main(**kwargs):
     if kwargs:
@@ -15,7 +15,7 @@ def main(**kwargs):
         k = m//2
         print(f"Running vanilla xtrace with NxN matrix and m = {m}")
         #step 1
-        omega = generate_trace_matrix(N, k)
+        omega = generate_trace_matrix(N, k, device=A.device)
         #step 2
         Y = A @ omega
         #step 3
@@ -60,4 +60,9 @@ def main(**kwargs):
         return trace_est, err_est
 
 if __name__ == "__main__":
-    main()
+    N = 5000
+    m = 20
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    A = torch.rand(N, N, device=device)
+    trace_est, err_est = main(A=A, m=m, N=N)
+    print(f"Trace estimate: {trace_est:.4f}, Error estimate: {err_est:.4f}")
