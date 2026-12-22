@@ -76,8 +76,8 @@ instead of a silent fallback.
 
 To get the most from the GPU:
 
-- **Use wide blocks, in multiples of 16.** The kernel is built for about 50 vectors or more,
-  and 112 columns run faster than 100. Wide blocks are processed 128 columns at a time.
+- **Use wide blocks.** The kernel is built for about 50 vectors or more. It pads blocks to a
+  multiple of 16 columns, and processes wide ones 128 columns at a time.
 - **Expect a pause on first use.** Triton compiles a version for each dimension `d` and block
   width (16, 32, 64 or 128 columns), then caches it on disk.
 - **Use float64 if you need more than about six digits.** That means the slower PyTorch path.

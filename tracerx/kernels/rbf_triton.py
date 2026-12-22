@@ -13,7 +13,10 @@ import triton
 import triton.language as tl
 
 ROWS, TILE = 64, 32
-MIN_COLS, MAX_COLS = 16, 128
+MAX_COLS = 128
+# V is padded to a multiple of this many columns. Triton generates faster code when the
+# row stride is a multiple of 16, which outweighs the extra work.
+COL_MULTIPLE = 16
 TILES_PER_SUM = 32
 # Up to this dimension, sum squared differences directly. It is the more accurate
 # option, but too slow beyond here (2.8x slower than dot products at d = 14).
@@ -89,9 +92,13 @@ def _rbf_kernel(
 def rbf_matmul_triton(X: torch.Tensor, V: torch.Tensor) -> torch.Tensor:
     """exp(-|x_i - x_j|^2 / 2) @ V for float32 CUDA tensors X (n, d) and V (n, k)."""
     (n, d), k = X.shape, V.shape[1]
+    padding = -k % COL_MULTIPLE
+    if padding:
+        V = torch.nn.functional.pad(V, (0, padding))
+        return rbf_matmul_triton(X, V)[:, :k].contiguous()
     if n * max(k, triton.next_power_of_2(d)) >= 2**31:
         raise ValueError(f"n={n}, d={d}, k={k} overflows the kernel's 32-bit offsets")
-    cols = min(max(triton.next_power_of_2(k), MIN_COLS), MAX_COLS)
+    cols = min(triton.next_power_of_2(k), MAX_COLS)
     out = torch.empty((n, k), dtype=V.dtype, device=V.device)
     grid = (triton.cdiv(n, ROWS), triton.cdiv(k, cols))
     _rbf_kernel[grid](

@@ -30,35 +30,50 @@ def _shifted_cholesky(
             return Y_nu, L, nu
         nu *= 10
     raise ValueError(
-        "omega^T A omega is not positive definite; XNysTrace needs a symmetric "
-        "positive semidefinite A (use xtrace_torch otherwise)"
+        "omega^T A omega is not positive definite. XNysTrace needs a symmetric "
+        "positive semidefinite A (use xtrace_torch otherwise). If A is one, m may "
+        "be too close to n; try a smaller m"
     )
 
 
+def _held_out_scale(omega: torch.Tensor) -> torch.Tensor:
+    """Resphering factors: (n - m + 1) / |omega_i projected off the other columns|^2."""
+    n, m = omega.shape
+    if 4 * m > n:
+        # The columns are too close to dependent to square their condition number.
+        Q, R = torch.linalg.qr(omega)
+        W = Q.T @ omega
+        return residual_scale(n, W, (leave_one_out_directions(R) * W).sum(dim=0))
+    # Those squared lengths are the reciprocals of diag((omega^T omega)^{-1}).
+    eye = torch.eye(m, dtype=omega.dtype, device=omega.device)
+    L = torch.linalg.cholesky(omega.T @ omega)
+    L_inv = torch.linalg.solve_triangular(L, eye, upper=False)
+    return (n - m + 1) * (L_inv * L_inv).sum(dim=0)
+
+
 def _xnystrace_samples(matvec: Matvec, omega: torch.Tensor) -> torch.Tensor:
-    """One trace estimate per test vector, each built from the other m - 1."""
+    """One trace estimate per test vector, each built from the other m - 1.
+
+    Uses the Cholesky form from Epperly's thesis (arXiv:2512.15929, section 14.6),
+    which avoids the QR factorizations of the original paper's implementation.
+    """
     n, m = omega.shape
     Y = matvec(omega)
     if not Y.any():
         return torch.zeros(m, dtype=omega.dtype, device=omega.device)
 
-    # Nystrom approximation of A + nu I, as (Q B)(Q B)^T.
+    # Nystrom approximation of A + nu I, as F F^T.
     Y, L, nu = _shifted_cholesky(Y, omega)
-    Q, R = torch.linalg.qr(Y)
-    B = torch.linalg.solve_triangular(L.T, R, upper=True, left=False)
+    F = torch.linalg.solve_triangular(L.T, Y, upper=True, left=False)
+    del Y
 
-    # Leaving out column i subtracts (Q s_i)(Q s_i)^T from that approximation.
+    # Leaving out column i subtracts z_i z_i^T from that approximation.
     eye = torch.eye(m, dtype=omega.dtype, device=omega.device)
     L_inv = torch.linalg.solve_triangular(L, eye, upper=False)
-    S = (B @ L_inv) / torch.linalg.norm(L_inv, dim=0, keepdim=True)
-    dSW = (S * (Q.T @ omega)).sum(dim=0)
+    Z = (F @ L_inv) / torch.linalg.norm(L_inv, dim=0, keepdim=True)
 
-    Q_omega, R_omega = torch.linalg.qr(omega)
-    W_omega = Q_omega.T @ omega
-    dSW_omega = (leave_one_out_directions(R_omega) * W_omega).sum(dim=0)
-    scale = residual_scale(n, W_omega, dSW_omega)
-
-    return (B * B).sum() - (S * S).sum(dim=0) + dSW**2 * scale - nu * n
+    held_out = (Z * omega).sum(dim=0) ** 2 * _held_out_scale(omega)
+    return (F * F).sum() - (Z * Z).sum(dim=0) + held_out - nu * n
 
 
 @torch.no_grad()

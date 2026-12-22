@@ -5,6 +5,12 @@ Triton 3.8 and KeOps 2.3. The GPU was idle at the start of each run, on a shared
 Points are Gaussian, scaled by `1/sqrt(d)`, and everything is float32. Times are medians after
 a warm-up run, so they leave out compilation.
 
+**These results predate two changes:** padding blocks to a multiple of 16 columns, and the
+Cholesky-based XNysTrace. Expect different times for block widths such as 1, 50, 100 and 200,
+and for every XNysTrace row. In a prototype with 96 vectors, the Cholesky version cut XNysTrace
+from 310 to 56 ms on a sparse matrix (n = 1,000,000) and from 741 to 688 ms on an RBF matrix
+(n = 200,000).
+
 To reproduce them:
 
 ```bash

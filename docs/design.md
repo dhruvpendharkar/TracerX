@@ -2,13 +2,13 @@
 
 ## Where the time goes
 
-XTrace and XNysTrace do three things: multiply A by a block of vectors, run a QR
-factorization, and combine a few small matrices. For a kernel matrix computed on the fly, the
+XTrace and XNysTrace do three things: multiply A by a block of vectors, factorize
+the result, and combine a few small matrices. For a kernel matrix computed on the fly, the
 products dominate. They take 87-95% of the time even with the Triton kernel, so that is what
 TracerX accelerates. The rest stays in plain PyTorch.
 
 For a dense matrix in memory, the product is an ordinary matrix multiplication, which the
-vendor library already does well. For very sparse matrices, QR dominates instead; see the
+vendor library already does well. For very sparse matrices, the factorization dominates instead; see the
 [benchmarks](benchmarks.md#where-estimator-time-goes).
 
 ## The estimators
@@ -19,8 +19,14 @@ need a factorization per vector. The estimators get every leave-one-out result f
 factorization using algebraic shortcuts. The tests compare those shortcuts with the direct
 calculation.
 
-If the QR factor is exactly singular, as with some low-rank matrices, the shortcut divides by
-zero. TracerX then falls back to a clamped singular value decomposition.
+XTrace gets there with a QR factorization. If its triangular factor is exactly singular, as
+with some low-rank matrices, the shortcut divides by zero, and TracerX falls back to a clamped
+singular value decomposition.
+
+XNysTrace uses the Cholesky form from [Epperly's thesis](https://arxiv.org/abs/2512.15929),
+which avoids the QR factorizations in the original paper's code. When `m` is more than a
+quarter of `n`, the test vectors are too close to dependent for one of the Cholesky steps, so
+that step uses QR instead.
 
 ## The Triton kernel
 
@@ -47,15 +53,15 @@ K never reaches GPU memory. The choices that matter most:
 - **Fixed tile sizes.** They were tuned on an RTX A6000. Performance is not smooth: some
   nearby choices ran more than 10x slower. Other GPUs may prefer other values.
 
-## Known weak spots
+## Block widths
 
-Block width matters more than it should. For n = 100,000 and d = 10 on an RTX A6000:
+Before padding was added, widths that weren't a multiple of 16 were often slower. For
+n = 100,000 and d = 10 on an RTX A6000:
 
 | Columns | 1 | 2 | 16 | 50 | 64 | 100 | 112 | 128 | 200 | 208 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | Milliseconds | 110 | 57 | 55 | 106 | 100 | 207 | 174 | 176 | 426 | 346 |
 
-- **Widths that aren't a multiple of 16 are often slower.** 100 columns take longer than 112.
-  Padding the block inside `rbf_matmul_triton` should fix this; it hasn't been done yet.
-- **One column takes twice as long as two.** Padding should help here too, but the kernel would
-  still be about 2x slower than KeOps for a single vector.
+The kernel's wrapper now pads each block with zero columns to a multiple of 16 and trims the
+result. The effect hasn't been measured yet. For a single vector, KeOps should still be about
+2x faster.

@@ -56,7 +56,8 @@ def test_xtrace_matches_brute_force(A, k):
     torch.testing.assert_close(actual, torch.stack(expected), rtol=1e-9, atol=0)
 
 
-@pytest.mark.parametrize("m", [2, 20])
+# The last two budgets fall on either side of the switch from Cholesky to QR.
+@pytest.mark.parametrize("m", [2, 20, 50, 51])
 @pytest.mark.parametrize("A", PSD.values(), ids=PSD)
 def test_xnystrace_matches_brute_force(A, m):
     omega = sphere_vectors(N, m, F64, CPU, gen())

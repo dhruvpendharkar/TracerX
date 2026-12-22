@@ -33,8 +33,8 @@ One product `K @ V` with an RBF matrix, n = 200,000 points in 10 dimensions, RTX
 
 A full XNysTrace estimate with 200 vectors takes 2.0 s, against 4.4 s with KeOps. Relative
 errors are below 1e-6, level with KeOps. **For fewer than about 16 vectors at a time, use
-[KeOps](https://github.com/getkeops/keops).** Block widths that are multiples of 16 run
-fastest. We haven't compared against every alternative, notably xgemm (listed
+[KeOps](https://github.com/getkeops/keops).** These results predate two speed changes, so
+current timings will differ; see the [benchmarks](docs/benchmarks.md). We haven't compared against every alternative, notably xgemm (listed
 [below](#related-projects)). See [benchmarks](docs/benchmarks.md) for other
 sizes, the method and how to reproduce these numbers.
 
@@ -96,8 +96,7 @@ cheaper. If the eigenvalues of A are all similar, Hutchinson's estimator does ju
 
 ## Roadmap
 
-1. Automatic padding to the fastest block widths, and a Cholesky-based XNysTrace. In a
-   prototype, that was 5.5x faster on a sparse matrix.
+1. Updated benchmarks for block padding and the Cholesky-based XNysTrace
 2. Matérn kernels and rectangular products `K(X, Y) @ V`
 3. Block conjugate gradients and derivative products, for Gaussian process training
    (`tr(K⁻¹ ∂K/∂θ)`)
