@@ -24,6 +24,6 @@ Tests that need an NVIDIA GPU are skipped without one. If you change anything un
 
 ## Good places to start
 
-- **Benchmark other GPUs.** The tile sizes are tuned only on an RTX A6000.
+- **Tune for other GPUs.** The tile sizes were chosen on an RTX A6000. On an RTX 6000 Ada, KeOps
+  matches the kernel at 50 vectors, so there may be room to improve.
 - **Add Matérn kernels.** They need the same distances with a different function applied.
-- **Refresh the benchmarks.** They predate block padding and the Cholesky-based XNysTrace.

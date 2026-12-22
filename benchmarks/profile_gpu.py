@@ -3,7 +3,8 @@
     python benchmarks/profile_gpu.py stages   # where estimator time goes, per operator
     python benchmarks/profile_gpu.py qr       # torch.linalg.qr against CholeskyQR2
     python benchmarks/profile_gpu.py rbf      # RBF products: Triton, KeOps and chunked PyTorch
-    python benchmarks/profile_gpu.py trace    # full estimates of tr(K), up to n = 1,000,000
+    python benchmarks/profile_gpu.py trace    # full trace estimates, by product backend
+    python benchmarks/profile_gpu.py million  # one full estimate at n = 1,000,000
 
 Times are medians after a warm-up run, in milliseconds unless marked otherwise.
 """
@@ -17,6 +18,7 @@ import torch
 
 from tracerx import RBFOperator, xnystrace_torch, xtrace_torch
 from tracerx.kernels.rbf import rbf_matmul_torch
+from tracerx.kernels.rbf_triton import rbf_matmul_triton
 
 DEV = "cuda"
 
@@ -191,36 +193,89 @@ def rbf():
         print(f"{n:8d} {d:3d} {k:4d} {' '.join(times)}  {', '.join(errors)}", flush=True)
 
 
-def trace():
-    # tr(K) = n exactly for an RBF matrix, which makes the estimates easy to check.
+def timed_estimate(estimator, product, n, m, applications=1):
+    """Run one estimate; return its result, total seconds and seconds spent in products."""
+    in_products = 0.0
+
+    def operator(V):
+        nonlocal in_products
+        start = clock()
+        for _ in range(applications):
+            V = product(V)
+        in_products += clock() - start
+        return V
+
+    start = clock()
+    result = estimator(operator, m, n=n, device=DEV)
+    return result, clock() - start, in_products
+
+
+def compare_estimates(cases, repeats, warm_up=True):
+    """Time full trace estimates that differ only in how K @ V is computed."""
     keops = load_keops()
-    print(f"{'n':>8s} {'m':>4s} {'estimator':10s} {'product':8s} {'seconds':>8s}  estimate")
-    for n, m, repeats in ((200_000, 200, 3), (1_000_000, 100, 1)):
-        op = RBFOperator(torch.randn(n, 10, device=DEV) / 10**0.5, backend="triton")
-        products = {"Triton": op.__matmul__}
-        if keops and n <= 200_000:
-            products["KeOps"] = lambda V: keops(op.X, V)
-        for label, estimator in (("XTrace", xtrace_torch), ("XNysTrace", xnystrace_torch)):
-            for name, product in products.items():
-                run = lambda: estimator(product, m, n=n, device=DEV)
-                torch.cuda.reset_peak_memory_stats()
-                seconds = median_ms(run, repeats) / 1e3
-                peak = torch.cuda.max_memory_allocated() / 1e9
-                estimate, stderr = run()
-                print(
-                    f"{n:8d} {m:4d} {label:10s} {name:8s} {seconds:8.2f}  "
-                    f"{estimate:.0f} +/- {stderr:.0f}, peak memory {peak:.1f} GB",
-                    flush=True,
-                )
+    backends = {
+        "TracerX": rbf_matmul_triton,
+        "KeOps": keops,
+        "PyTorch": lambda X, V: rbf_matmul_torch(X, V, chunk=min(8192, 2**31 // len(X))),
+    }
+    print(
+        f"{'trace':6s} {'estimator':9s} {'n':>8s} {'d':>3s} {'m':>4s} {'product':8s} "
+        f"{'total s':>8s} {'products':>8s} {'rest':>6s} {'mem GB':>6s}  estimate (exact)"
+    )
+    for power, label, n, d, m in cases:
+        estimator = {"XTrace": xtrace_torch, "XNysTrace": xnystrace_torch}[label]
+        X = torch.randn(n, d, device=DEV) / d**0.5
+        X -= X.mean(dim=0)
+        # tr(K) = n. The entries of K squared form an RBF matrix with points scaled by
+        # sqrt(2), and tr(K^2) is their sum.
+        ones = torch.ones(n, 1, device=DEV)
+        exact = n if power == 1 else rbf_matmul_triton(X * 2**0.5, ones).double().sum().item()
+        for name, product in backends.items():
+            if product is None:
+                continue
+            run = lambda: timed_estimate(estimator, lambda V: product(X, V), n, m, power)
+            if warm_up:
+                run()
+            torch.cuda.empty_cache()
+            torch.cuda.reset_peak_memory_stats()
+            runs = sorted((run() for _ in range(repeats)), key=lambda r: r[1])
+            (estimate, stderr), total, products = runs[len(runs) // 2]
+            print(
+                f"tr(K^{power}) {label:9s} {n:8d} {d:3d} {m:4d} {name:8s} {total:8.2f} "
+                f"{products:8.2f} {total - products:6.3f} "
+                f"{torch.cuda.max_memory_allocated() / 1e9:6.1f}  "
+                f"{estimate:.0f} +/- {stderr:.0f} ({exact:.0f})",
+                flush=True,
+            )
+
+
+def trace():
+    compare_estimates(
+        [
+            (1, "XNysTrace", 200_000, 10, 100),
+            (1, "XNysTrace", 200_000, 10, 200),
+            (1, "XNysTrace", 200_000, 3, 200),
+            (1, "XNysTrace", 200_000, 50, 200),
+            (1, "XTrace", 200_000, 10, 200),
+            (2, "XNysTrace", 200_000, 10, 200),
+        ],
+        repeats=3,
+    )
+
+
+def million():
+    # Compile and cache everything at a small size, then time each large run once.
+    compare_estimates([(1, "XNysTrace", 32_000, 10, 200)], repeats=1)
+    compare_estimates([(1, "XNysTrace", 1_000_000, 10, 200)], repeats=1, warm_up=False)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("section", choices=["stages", "qr", "rbf", "trace"])
+    parser.add_argument("section", choices=["stages", "qr", "rbf", "trace", "million"])
     section = parser.parse_args().section
     print(f"{torch.cuda.get_device_name()}, torch {torch.__version__}")
     torch.manual_seed(0)
     with torch.no_grad():
-        {"stages": stages, "qr": qr, "rbf": rbf, "trace": trace}[section]()
+        {"stages": stages, "qr": qr, "rbf": rbf, "trace": trace, "million": million}[section]()
