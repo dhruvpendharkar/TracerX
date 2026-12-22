@@ -35,7 +35,8 @@ Relative errors against float64 were 5e-7 to 7e-7 for Triton, 4e-7 to 8e-7 for K
 to 3e-6 for chunked PyTorch.
 
 KeOps supports many more kernels, automatic differentiation and other features. This compares
-one operation only.
+one operation only. [xgemm](https://arxiv.org/abs/2612.00062) also computes Gaussian products
+without storing the matrix, but we haven't tested it; its package page doesn't list the A6000.
 
 ## Full trace estimates
 

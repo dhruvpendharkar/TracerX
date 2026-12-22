@@ -11,8 +11,10 @@ kernel matrices with a million rows. It combines two parts:
 - **A Triton GPU kernel** that multiplies an RBF kernel matrix by a block of vectors without
   ever storing the matrix.
 
-On one RTX A6000, XNysTrace estimates the trace of a 1,000,000 x 1,000,000 RBF matrix in 22
-seconds with 2.1 GB of GPU memory. Stored in float32, that matrix would take 4 TB.
+On blocks of 100 or more vectors, the kernel was 1.5-4.6x faster than KeOps in our RTX A6000
+benchmarks, with similar accuracy. On the same GPU, XNysTrace estimates the trace of a
+1,000,000 x 1,000,000 RBF matrix in 22 seconds with 2.1 GB of GPU memory. Stored in float32,
+that matrix would take 4 TB.
 
 > **Status:** early release (0.1). The estimators work with any operator. The Triton kernel
 > covers RBF matrices in float32 on one NVIDIA GPU, and has only been tuned on an RTX A6000.
@@ -31,7 +33,9 @@ One product `K @ V` with an RBF matrix, n = 200,000 points in 10 dimensions, RTX
 
 A full XNysTrace estimate with 200 vectors takes 2.0 s, against 4.4 s with KeOps. Relative
 errors are below 1e-6, level with KeOps. **For fewer than about 16 vectors at a time, use
-[KeOps](https://github.com/getkeops/keops).** See [benchmarks](docs/benchmarks.md) for other
+[KeOps](https://github.com/getkeops/keops).** Block widths that are multiples of 16 run
+fastest. We haven't compared against every alternative, notably xgemm (listed
+[below](#related-projects)). See [benchmarks](docs/benchmarks.md) for other
 sizes, the method and how to reproduce these numbers.
 
 ## Install
@@ -92,20 +96,26 @@ cheaper. If the eigenvalues of A are all similar, Hutchinson's estimator does ju
 
 ## Roadmap
 
-1. Block conjugate gradients and derivative products, for Gaussian process training
-   (`tr(K⁻¹ ∂K/∂θ)`)
+1. Automatic padding to the fastest block widths, and a Cholesky-based XNysTrace. In a
+   prototype, that was 5.5x faster on a sparse matrix.
 2. Matérn kernels and rectangular products `K(X, Y) @ V`
-3. Tuning for other GPUs, and a faster path for a few vectors at a time
+3. Block conjugate gradients and derivative products, for Gaussian process training
+   (`tr(K⁻¹ ∂K/∂θ)`)
+4. Tuning for other GPUs, and a comparison with xgemm on hardware it supports
 
 ## Related projects
 
 - [XTrace](https://github.com/eepperly/XTrace): the authors' reference MATLAB code
+- [torch_linops](https://github.com/cvxgrp/torch_linops): XTrace and XNysTrace in PyTorch.
+  Given the same matrix product, its estimators ran as fast as TracerX's.
 - [curvlinops](https://github.com/f-dangel/curvlinops) and
   [skerch](https://github.com/andres-fr/skerch): PyTorch libraries with related estimators
 - [traceax](https://github.com/mancusolab/traceax) and
   [matfree](https://github.com/pnkraemer/matfree): XTrace and XNysTrace in JAX
 - [KeOps](https://github.com/getkeops/keops): on-the-fly products for many kernels, with
   automatic differentiation
+- [xgemm](https://arxiv.org/abs/2612.00062): on-the-fly Gaussian kernel products in CUDA for
+  JAX, with bandwidth derivatives. Its package page lists A100 and RTX PRO 6000 support.
 
 ## Citation
 

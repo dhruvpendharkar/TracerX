@@ -28,8 +28,9 @@ estimate, stderr = xtrace_torch(lambda V: A @ (P @ V), m=100, n=1000)  # tr(AP)
 large, increase `m`. For matrices with a rapidly decaying spectrum, the error falls much
 faster than the usual 1/sqrt(m).
 
-`xtrace_torch` rounds an odd `m` down. Its limit is `2n`, and the limit for `xnystrace_torch`
-is `n`; at those limits the estimate is exact up to rounding.
+`xtrace_torch` rounds an odd `m` down, and its limit is `2n`. The limit for `xnystrace_torch` is
+`n`, but stay well below it: with `m` equal to `n`, rounding can make it raise an error for a
+valid matrix. The estimators are meant for `m` much smaller than `n`.
 
 ## Reading the error estimate
 
