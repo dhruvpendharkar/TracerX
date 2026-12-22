@@ -16,10 +16,7 @@ benchmarks, with similar accuracy. On the same GPU, XNysTrace estimates the trac
 1,000,000 x 1,000,000 RBF matrix in 22 seconds with 2.1 GB of GPU memory. Stored in float32,
 that matrix would take 4 TB.
 
-> **Status:** early release (0.1). The estimators work with any operator. The Triton kernel
-> covers RBF matrices in float32 on one NVIDIA GPU, and has only been tuned on an RTX A6000.
-
-## Performance
+## Performance Comparisons
 
 One product `K @ V` with an RBF matrix, n = 200,000 points in 10 dimensions, RTX A6000:
 
@@ -93,14 +90,6 @@ cheaper. If the eigenvalues of A are all similar, Hutchinson's estimator does ju
 - [Design](docs/design.md): how the kernel works and why it's built this way
 - [Benchmarks](docs/benchmarks.md): results, method and where estimator time goes
 - [Contributing](CONTRIBUTING.md): development setup and ideas for contributions
-
-## Roadmap
-
-1. Updated benchmarks for block padding and the Cholesky-based XNysTrace
-2. Matérn kernels and rectangular products `K(X, Y) @ V`
-3. Block conjugate gradients and derivative products, for Gaussian process training
-   (`tr(K⁻¹ ∂K/∂θ)`)
-4. Tuning for other GPUs, and a comparison with xgemm on hardware it supports
 
 ## Related projects
 
