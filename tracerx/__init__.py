@@ -1,10 +1,11 @@
+from tracerx._common import TraceEstimate
+from tracerx.kernels import RBFOperator
+from tracerx.xnystrace_vanilla import xnystrace_torch
 from tracerx.xtrace_vanilla import xtrace_torch
-from tracerx.tracerx import TracerX
-
-# once you write the triton version:
-# from xtrace.xtrace_triton import xtrace_triton
 
 __all__ = [
+    "RBFOperator",
+    "TraceEstimate",
+    "xnystrace_torch",
     "xtrace_torch",
-    # "xtrace_triton",
 ]
