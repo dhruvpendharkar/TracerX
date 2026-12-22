@@ -4,7 +4,7 @@
 
 XTrace and XNysTrace do three things: multiply A by a block of vectors, factorize
 the result, and combine a few small matrices. For a kernel matrix computed on the fly, the
-products dominate. They take 87-95% of the time even with the Triton kernel, so that is what
+products dominate. They take about 95% of the time even with the Triton kernel, so that is what
 TracerX accelerates. The rest stays in plain PyTorch.
 
 For a dense matrix in memory, the product is an ordinary matrix multiplication, which the
@@ -40,8 +40,8 @@ at a time, and for each step it:
 
 K never reaches GPU memory. The choices that matter most:
 
-- **Full float32 products.** On this hardware, Triton's `tl.dot` defaults to TF32, a faster
-  format with a shorter mantissa. It ran about 1.7x faster, but left relative errors near
+- **Full float32 products.** On NVIDIA GPUs with tensor cores, Triton's `tl.dot` defaults to TF32, a faster
+  format with a shorter mantissa. It ran about 1.7x faster on an RTX A6000, but left relative errors near
   1e-3. The kernel asks for `"ieee"` precision, and the tests fail if that is removed.
 - **Two-level summation.** Adding n terms in one long chain loses accuracy as n grows. Summing
   in groups of 1,024 points cut the error from 5e-6 to 7e-7 at n = 65,536, with no clear cost.
@@ -51,17 +51,18 @@ K never reaches GPU memory. The choices that matter most:
   to limit cancellation, but expect slightly larger errors when the lengthscale is very short
   compared with the spread of the data.
 - **Fixed tile sizes.** They were tuned on an RTX A6000. Performance is not smooth: some
-  nearby choices ran more than 10x slower. Other GPUs may prefer other values.
+  nearby choices ran more than 10x slower there. Other GPUs, including the RTX 6000 Ada, may
+  prefer other values.
 
 ## Block widths
 
-Before padding was added, widths that weren't a multiple of 16 were often slower. For
-n = 100,000 and d = 10 on an RTX A6000:
+Triton generates faster code when the number of columns is a multiple of 16, so the kernel's
+wrapper pads each block with zero columns and trims the result. Milliseconds before and after,
+for n = 200,000 and d = 10 on an RTX 6000 Ada (averages of two runs):
 
-| Columns | 1 | 2 | 16 | 50 | 64 | 100 | 112 | 128 | 200 | 208 |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Milliseconds | 110 | 57 | 55 | 106 | 100 | 207 | 174 | 176 | 426 | 346 |
+| Columns | 1 | 16 | 50 | 100 | 128 | 200 |
+|---|---:|---:|---:|---:|---:|---:|
+| Without padding | 186 | 114 | 240 | 481 | 427 | 965 |
+| With padding | 99 | 112 | 228 | 415 | 422 | 823 |
 
-The kernel's wrapper now pads each block with zero columns to a multiple of 16 and trims the
-result. The effect hasn't been measured yet. For a single vector, KeOps should still be about
-2x faster.
+A single vector still costs almost as much as 16. The cause hasn't been found.
