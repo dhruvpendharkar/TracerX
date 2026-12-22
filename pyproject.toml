@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tracerx"
+version = "0.1.0"
+description = "Fast stochastic trace estimation for matrices too large to store, with a Triton GPU kernel"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["trace estimation", "XTrace", "Triton", "kernel matrix", "randomized linear algebra"]
+dependencies = ["torch>=2.0"]
+
+[project.urls]
+Repository = "https://github.com/dhruvpendharkar/TracerX"
+Issues = "https://github.com/dhruvpendharkar/TracerX/issues"
+
+[project.optional-dependencies]
+bench = ["pykeops"]
+dev = ["pytest"]
+triton = ["triton"]
+
+[tool.setuptools]
+packages = ["tracerx", "tracerx.kernels"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

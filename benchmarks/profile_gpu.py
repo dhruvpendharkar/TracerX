@@ -1,0 +1,226 @@
+"""GPU benchmarks behind docs/benchmarks.md.
+
+    python benchmarks/profile_gpu.py stages   # where estimator time goes, per operator
+    python benchmarks/profile_gpu.py qr       # torch.linalg.qr against CholeskyQR2
+    python benchmarks/profile_gpu.py rbf      # RBF products: Triton, KeOps and chunked PyTorch
+    python benchmarks/profile_gpu.py trace    # full estimates of tr(K), up to n = 1,000,000
+
+Times are medians after a warm-up run, in milliseconds unless marked otherwise.
+"""
+
+import argparse
+import statistics
+import time
+from collections import defaultdict
+
+import torch
+
+from tracerx import RBFOperator, xnystrace_torch, xtrace_torch
+from tracerx.kernels.rbf import rbf_matmul_torch
+
+DEV = "cuda"
+
+
+def clock():
+    torch.cuda.synchronize()
+    return time.perf_counter()
+
+
+def median_ms(fn, repeats=3):
+    fn()
+    times = []
+    for _ in range(repeats):
+        start = clock()
+        fn()
+        times.append(clock() - start)
+    return 1e3 * statistics.median(times)
+
+
+def laplacian_3d(side):
+    """7-point Laplacian on a side^3 grid, as CSR."""
+    n = side**3
+    idx = torch.arange(n, device=DEV)
+    x, y, z = idx // side**2, idx // side % side, idx % side
+    rows, cols, vals = [idx], [idx], [torch.full((n,), 6.0, device=DEV)]
+    for coord, step in ((x, side**2), (y, side), (z, 1)):
+        i = idx[coord < side - 1]
+        rows += [i, i + step]
+        cols += [i + step, i]
+        vals += [torch.full((2 * len(i),), -1.0, device=DEV)]
+    A = torch.sparse_coo_tensor(
+        torch.stack([torch.cat(rows), torch.cat(cols)]), torch.cat(vals), (n, n)
+    )
+    return A.coalesce().to_sparse_csr()
+
+
+def stages():
+    def dense(n):
+        A = torch.randn(n, n // 10, device=DEV)
+        return n, (A @ A.T).__matmul__
+
+    def rbf(n):
+        X = torch.randn(n, 10, device=DEV)
+        return n, RBFOperator(X).__matmul__
+
+    def sparse(side):
+        A = laplacian_3d(side)
+        return side**3, lambda V: A @ V
+
+    cases = [
+        ("dense", dense, 20_000, 100),
+        ("dense", dense, 50_000, 100),
+        ("dense", dense, 50_000, 1000),
+        ("rbf", rbf, 100_000, 100),
+        ("sparse", sparse, 100, 100),
+        ("sparse", sparse, 160, 100),
+    ]
+    print(f"{'operator':8s} {'n':>9s} {'m':>5s} {'estimator':10s} {'total':>9s}  apply    qr   rest")
+    for name, make, size, m in cases:
+        n, apply = make(size)
+        for label, estimator in (("XTrace", xtrace_torch), ("XNysTrace", xnystrace_torch)):
+            spent = defaultdict(float)
+
+            def timed(key, fn):
+                def wrapped(*args):
+                    start = clock()
+                    out = fn(*args)
+                    spent[key] += clock() - start
+                    return out
+
+                return wrapped
+
+            run = lambda op: estimator(op, m, n=n, device=DEV)
+            run(apply)
+            qr = torch.linalg.qr
+            torch.linalg.qr = timed("qr", qr)
+            try:
+                start = clock()
+                for _ in range(3):
+                    run(timed("apply", apply))
+                total = clock() - start
+            finally:
+                torch.linalg.qr = qr
+            a, q = spent["apply"] / total, spent["qr"] / total
+            print(
+                f"{name:8s} {n:9d} {m:5d} {label:10s} {1e3 * total / 3:9.1f}  "
+                f"{a:5.1%} {q:5.1%} {1 - a - q:5.1%}",
+                flush=True,
+            )
+        del apply
+        torch.cuda.empty_cache()
+
+
+def cholesky_qr2(Y):
+    R = None
+    for _ in range(2):
+        L, info = torch.linalg.cholesky_ex(Y.T @ Y)
+        if info.item():
+            return None
+        Y = torch.linalg.solve_triangular(L.T, Y, upper=True, left=False)
+        R = L.T if R is None else L.T @ R
+    return Y, R
+
+
+def qr():
+    def loss(Q):
+        eye = torch.eye(Q.shape[1], device=DEV, dtype=Q.dtype)
+        return torch.linalg.norm(Q.T @ Q - eye).item()
+
+    print(f"{'n':>9s} {'k':>4s} {'cond':>6s} {'torch qr':>9s} {'cholqr2':>9s}  |Q'Q - I| torch, cholqr2")
+    for n, k in ((100_000, 50), (1_000_000, 50), (1_000_000, 200)):
+        for cond in (1e1, 1e6):
+            Y = torch.randn(n, k, device=DEV) * torch.logspace(
+                0, -torch.log10(torch.tensor(cond)).item(), k, device=DEV
+            )
+            Y = Y @ torch.linalg.qr(torch.randn(k, k, device=DEV))[0]
+            reference = median_ms(lambda: torch.linalg.qr(Y))
+            errors = [f"{loss(torch.linalg.qr(Y)[0]):.0e}"]
+            result = cholesky_qr2(Y)
+            if result is None:
+                fast = "failed"
+            else:
+                fast = f"{median_ms(lambda: cholesky_qr2(Y)):.1f}"
+                errors.append(f"{loss(result[0]):.0e}")
+            print(f"{n:9d} {k:4d} {cond:6.0e} {reference:9.1f} {fast:>9s}  {', '.join(errors)}", flush=True)
+
+
+def load_keops():
+    """RBF product through KeOps, or None if it isn't installed."""
+    try:
+        from pykeops.torch import LazyTensor
+    except ImportError:
+        print("pykeops not installed; skipping KeOps")
+        return None
+
+    def keops(X, V):
+        K = (-((LazyTensor(X[:, None]) - LazyTensor(X[None])) ** 2).sum(-1) / 2).exp()
+        return K @ V
+
+    return keops
+
+
+def rbf():
+    methods = {
+        "Triton": lambda X, V: RBFOperator(X, backend="triton") @ V,
+        "KeOps": load_keops(),
+        "chunked": lambda X, V: rbf_matmul_torch(X, V, chunk=8192),
+    }
+    methods = {name: fn for name, fn in methods.items() if fn}
+    print(f"{'n':>8s} {'d':>3s} {'k':>4s} " + " ".join(f"{m:>9s}" for m in methods) + "  rel. error vs float64")
+    for n, d, k in (
+        (50_000, 3, 100),
+        (50_000, 10, 100),
+        (50_000, 50, 100),
+        (200_000, 10, 1),
+        (200_000, 10, 16),
+        (200_000, 10, 50),
+        (200_000, 10, 100),
+        (200_000, 10, 200),
+    ):
+        generator = torch.Generator(DEV).manual_seed(0)
+        # Scaling by sqrt(d) keeps typical distances, and so K's entries, comparable.
+        X = torch.randn(n, d, device=DEV, generator=generator) / d**0.5
+        V = torch.randn(n, k, device=DEV, generator=generator)
+        Xd = X.double()
+        exact = torch.exp(-torch.cdist(Xd[:2000], Xd) ** 2 / 2) @ V.double()
+        times, errors = [], []
+        for fn in methods.values():
+            times.append(f"{median_ms(lambda: fn(X, V)):9.1f}")
+            error = torch.linalg.norm(fn(X, V)[:2000].double() - exact) / torch.linalg.norm(exact)
+            errors.append(f"{error.item():.0e}")
+        print(f"{n:8d} {d:3d} {k:4d} {' '.join(times)}  {', '.join(errors)}", flush=True)
+
+
+def trace():
+    # tr(K) = n exactly for an RBF matrix, which makes the estimates easy to check.
+    keops = load_keops()
+    print(f"{'n':>8s} {'m':>4s} {'estimator':10s} {'product':8s} {'seconds':>8s}  estimate")
+    for n, m, repeats in ((200_000, 200, 3), (1_000_000, 100, 1)):
+        op = RBFOperator(torch.randn(n, 10, device=DEV) / 10**0.5, backend="triton")
+        products = {"Triton": op.__matmul__}
+        if keops and n <= 200_000:
+            products["KeOps"] = lambda V: keops(op.X, V)
+        for label, estimator in (("XTrace", xtrace_torch), ("XNysTrace", xnystrace_torch)):
+            for name, product in products.items():
+                run = lambda: estimator(product, m, n=n, device=DEV)
+                torch.cuda.reset_peak_memory_stats()
+                seconds = median_ms(run, repeats) / 1e3
+                peak = torch.cuda.max_memory_allocated() / 1e9
+                estimate, stderr = run()
+                print(
+                    f"{n:8d} {m:4d} {label:10s} {name:8s} {seconds:8.2f}  "
+                    f"{estimate:.0f} +/- {stderr:.0f}, peak memory {peak:.1f} GB",
+                    flush=True,
+                )
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("section", choices=["stages", "qr", "rbf", "trace"])
+    section = parser.parse_args().section
+    print(f"{torch.cuda.get_device_name()}, torch {torch.__version__}")
+    torch.manual_seed(0)
+    with torch.no_grad():
+        {"stages": stages, "qr": qr, "rbf": rbf, "trace": trace}[section]()
