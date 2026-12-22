@@ -6,7 +6,9 @@ TracerX estimated the trace of a 1,000,000 x 1,000,000 kernel matrix in 30 secon
 of GPU memory. Storing that matrix would take 4 TB. The same estimate took 56 seconds with KeOps
 and 65 seconds with plain PyTorch.
 
-## The problem
+## Stochastic Trace Estimation and Motivation
+
+Randomized Numerical Linear Algebra (RandNLA) is a powerful tool for dealing with large scale computations involving matrices. TracerX deals with a class of problems involving stochastic trace estimation, aiming to provide accurate trace estimates for very large matrices. We provide examples of use cases below:
 
 Take $n$ data points $x_1, \dots, x_n \in \mathbb{R}^d$. Their **kernel matrix** $K$ holds the
 similarity of every pair of points. TracerX supports the widely used RBF (Gaussian) kernel:
@@ -61,7 +63,7 @@ differences show what the kernel contributes.
 
 Here $n$ is the number of points, $d$ their dimension and $m$ the number of random vectors.
 Measured on one NVIDIA RTX 6000 Ada in float32. [KeOps](https://github.com/getkeops/keops) is the
-leading library for this kind of product. "PyTorch" forms $K$ in blocks of rows, because the whole
+leading library for this kind of product. PyTorch forms $K$ in blocks of rows, because the whole
 matrix doesn't fit in memory.
 
 - **Accuracy is the same in every column.** For $n$ = 1,000,000, TracerX estimated 999,404 ± 459.
@@ -125,11 +127,9 @@ matrices and their inverses are. Use `xtrace_torch` for any other real square ma
 **When you don't need TracerX:** if you can read the diagonal of $A$, sum it with
 `torch.trace(A)`, which is exact.
 
-**What it doesn't do yet:**
+## Contributing
 
-- The Triton kernel supports only the RBF kernel, in float32, on one GPU.
-- There is no built-in solver, so for traces involving $K^{-1}$ you need to supply your own.
-- Results aren't differentiable.
+A few impactful lines of work remain open in improving TracerX, most notably expanding the kernel types supported, experimentations on other Nvidia hardware, and building out auto-differentiation support.
 
 ## Documentation
 
