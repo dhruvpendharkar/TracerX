@@ -1,6 +1,6 @@
 # Design
 
-## Where the time goes
+## Prior issues
 
 XTrace and XNysTrace do three things: multiply A by a block of vectors, factorize
 the result, and combine a few small matrices. For a kernel matrix computed on the fly, the
@@ -38,7 +38,7 @@ at a time, and for each step it:
 2. multiplies the tile by the matching 32 rows of V, and
 3. adds the result to a running sum.
 
-K never reaches GPU memory. The choices that matter most:
+This enables avoiding excessive HBM writes with respect to K and results in our observed speedup.
 
 - **Full float32 products.** On NVIDIA GPUs with tensor cores, Triton's `tl.dot` defaults to TF32, a faster
   format with a shorter mantissa. It ran about 1.7x faster on an RTX A6000, but left relative errors near
@@ -65,4 +65,4 @@ for n = 200,000 and d = 10 on an RTX 6000 Ada (averages of two runs):
 | Without padding | 186 | 114 | 240 | 481 | 427 | 965 |
 | With padding | 99 | 112 | 228 | 415 | 422 | 823 |
 
-A single vector still costs almost as much as 16. The cause hasn't been found.
+
